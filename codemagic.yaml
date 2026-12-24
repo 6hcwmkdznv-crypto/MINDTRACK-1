@@ -1,66 +1,60 @@
 workflows:
-  ios-native-quick-start:
-    name: iOS Native
-    max_build_duration: 120
+  mindtrack-unsigned:
+    name: MINDTRACK — unsigned IPA
     instance_type: mac_mini_m2
+    max_build_duration: 60
 
-    integrations:
-      app_store_connect: codemagic
+    working_directory: MINDTRACK
 
     environment:
-      ios_signing:
-        distribution_type: app_store
-        bundle_identifier: io.codemagic.cmswiftly
-
-      vars:
-        BUNDLE_ID: "io.codemagic.cmswiftly"
-        XCODE_WORKSPACE: "swiftly.xcworkspace"
-        XCODE_SCHEME: "swiftly"
-        APP_STORE_APPLE_ID: 1555555551
-
       xcode: latest
-      cocoapods: default
 
     scripts:
-      - name: Install CocoaPods dependencies
+      - name: Install XcodeGen
         script: |
-          pod install
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
 
-      - name: Set up provisioning profiles settings on Xcode project
+      - name: Generate Xcode project
         script: |
-          xcode-project use-profiles
+          set -e
+          xcodegen generate
+          test -d MINDTRACK.xcodeproj
 
-      - name: Increment build number
+      - name: Build unsigned archive
         script: |
-          cd $CM_BUILD_DIR
-          LATEST_BUILD_NUMBER=$(app-store-connect get-latest-app-store-build-number "$APP_STORE_APPLE_ID")
-          agvtool new-version -all $(($LATEST_BUILD_NUMBER + 1))
+          set -e
 
-      - name: Build ipa for distribution
+          xcodebuild archive \
+            -project MINDTRACK.xcodeproj \
+            -scheme MINDTRACK \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$CM_BUILD_DIR/MINDTRACK/build/MINDTRACK.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+      - name: Package unsigned IPA
         script: |
-          xcode-project build-ipa \
-            --workspace "$XCODE_WORKSPACE" \
-            --scheme "$XCODE_SCHEME"
+          set -e
+
+          APP_PATH="$CM_BUILD_DIR/MINDTRACK/build/MINDTRACK.xcarchive/Products/Applications/MINDTRACK.app"
+          IPA_DIR="$CM_BUILD_DIR/MINDTRACK/build/ipa"
+
+          test -d "$APP_PATH"
+
+          rm -rf "$IPA_DIR"
+          mkdir -p "$IPA_DIR/Payload"
+
+          cp -R "$APP_PATH" "$IPA_DIR/Payload/MINDTRACK.app"
+
+          cd "$IPA_DIR"
+          zip -qry "$CM_BUILD_DIR/MINDTRACK/MINDTRACK-unsigned.ipa" Payload
+
+          test -f "$CM_BUILD_DIR/MINDTRACK/MINDTRACK-unsigned.ipa"
 
     artifacts:
-      - build/ios/ipa/*.ipa
+      - MINDTRACK/MINDTRACK-unsigned.ipa
       - /tmp/xcodebuild_logs/*.log
-      - $HOME/Library/Developer/Xcode/DerivedData/**/Build/**/*.app
-      - $HOME/Library/Developer/Xcode/DerivedData/**/Build/**/*.dSYM
-
-    publishing:
-      email:
-        recipients:
-          - user_1@example.com
-          - user_2@example.com
-        notify:
-          success: true
-          failure: false
-
-      app_store_connect:
-        auth: integration
-        submit_to_testflight: true
-        beta_groups:
-          - group name 1
-          - group name 2
-        submit_to_app_store: false
